@@ -45,7 +45,6 @@ import html
 import json
 import logging
 import os
-import pickle
 import re
 import shutil
 import sys
@@ -1759,7 +1758,7 @@ class ThreadCache:
     def _get_cache_path(self, thread_dir: Path, content_hash: str) -> Path:
         """Get the cache file path for a thread."""
         thread_key = slugify(thread_dir.name)[:50]
-        return self.cache_dir / f"{thread_key}_{content_hash}.pkl"
+        return self.cache_dir / f"{thread_key}_{content_hash}.json"
 
     def get(self, thread_dir: Path) -> Optional[CachedThreadData]:
         """Retrieve cached thread data if available and valid.
@@ -1771,14 +1770,30 @@ class ThreadCache:
             cache_path = self._get_cache_path(thread_dir, content_hash)
 
             if cache_path.exists():
-                with open(cache_path, 'rb') as f:
-                    cached = pickle.load(f)
+                with open(cache_path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
 
-                # Verify hash matches
-                if isinstance(cached, CachedThreadData) and cached.content_hash == content_hash:
-                    self._hits += 1
-                    logger.debug(f"Cache hit for {thread_dir.name}")
-                    return cached
+                # Verify hash matches before expensive reconstruction
+                if data.get('content_hash') != content_hash:
+                    return None
+
+                # Reconstruct nested dataclasses
+                if 'messages' in data:
+                    data['messages'] = [CleanMessage(**m) for m in data['messages']]
+
+                if data.get('stats'):
+                    data['stats'] = ThreadStats(**data['stats'])
+
+                # Robust reconstruction using only valid fields
+                import dataclasses
+                valid_fields = {f.name for f in dataclasses.fields(CachedThreadData)}
+                filtered_data = {k: v for k, v in data.items() if k in valid_fields}
+
+                cached = CachedThreadData(**filtered_data)
+
+                self._hits += 1
+                logger.debug(f"Cache hit for {thread_dir.name}")
+                return cached
 
         except Exception as e:
             logger.debug(f"Cache read failed for {thread_dir.name}: {e}")
@@ -1804,8 +1819,8 @@ class ThreadCache:
                 cached_at=datetime.now().isoformat(),
             )
 
-            with open(cache_path, 'wb') as f:
-                pickle.dump(cached, f)
+            with open(cache_path, 'w', encoding='utf-8') as f:
+                json.dump(asdict(cached), f, ensure_ascii=False, indent=2)
 
             logger.debug(f"Cached {thread_dir.name} ({len(messages)} messages)")
 
@@ -1813,19 +1828,20 @@ class ThreadCache:
             logger.debug(f"Cache write failed for {thread_dir.name}: {e}")
 
     def clear(self) -> int:
-        """Clear all cached data. Returns number of files removed."""
+        """Clear all cached data (JSON and legacy Pickle). Returns number of files removed."""
         count = 0
-        for cache_file in self.cache_dir.glob("*.pkl"):
-            try:
-                cache_file.unlink()
-                count += 1
-            except Exception:
-                pass
+        for pattern in ["*.json", "*.pkl"]:
+            for cache_file in self.cache_dir.glob(pattern):
+                try:
+                    cache_file.unlink()
+                    count += 1
+                except Exception:
+                    pass
         return count
 
     def get_stats(self) -> dict:
         """Get cache statistics."""
-        cache_files = list(self.cache_dir.glob("*.pkl"))
+        cache_files = list(self.cache_dir.glob("*.json"))
         total_size = sum(f.stat().st_size for f in cache_files)
         return {
             "entries": len(cache_files),
