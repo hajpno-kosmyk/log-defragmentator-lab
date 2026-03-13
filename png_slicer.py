@@ -23,8 +23,6 @@ Dependencies: Pillow (PIL). No OpenCV required.
 Python 3.10+ recommended.
 """
 
-from __future__ import annotations
-
 import argparse
 import hashlib
 import json
