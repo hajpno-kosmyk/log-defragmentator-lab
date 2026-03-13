@@ -1015,6 +1015,12 @@ def get_html_template() -> str:
     """
     external = load_template("thread.html")
     if external:
+        # If Jinja2 is not available, but the external template seems to use it,
+        # we should probably fall back to the built-in template to avoid crashes
+        # with str.format() which will choke on single curly braces in CSS.
+        if not JINJA2_AVAILABLE and ('{%' in external or '{{' in external):
+            logger.warning("External template seems to use Jinja2 syntax but Jinja2 is not installed. Falling back to built-in template.")
+            return DEFAULT_HTML_TEMPLATE
         return external
     return DEFAULT_HTML_TEMPLATE
 
@@ -1155,23 +1161,35 @@ DEFAULT_HTML_TEMPLATE = '''<!DOCTYPE html>
         </div>
     </div>
     <script>
+        let messageCache = null;
+
         function searchMessages() {{
             const query = document.getElementById('search').value.toLowerCase();
-            const messages = document.querySelectorAll('.message');
-            messages.forEach(msg => {{
-                const content = msg.textContent.toLowerCase();
-                if (query === '' || content.includes(query)) {{
-                    msg.classList.remove('collapsed');
-                    // Highlight matches
-                    if (query) {{
-                        const contentEl = msg.querySelector('.content');
-                        const original = contentEl.getAttribute('data-original') || contentEl.innerHTML;
-                        contentEl.setAttribute('data-original', original);
-                        const regex = new RegExp('(' + query.replace(/[.*+?^${{}}()|[\\]\\\\]/g, '\\\\$&') + ')', 'gi');
-                        contentEl.innerHTML = original.replace(regex, '<span class="highlight">$1</span>');
+
+            if (!messageCache) {{
+                messageCache = Array.from(document.querySelectorAll('.message')).map(msg => {{
+                    const contentEl = msg.querySelector('.content');
+                    return {{
+                        element: msg,
+                        contentEl: contentEl,
+                        text: msg.textContent.toLowerCase(),
+                        originalHTML: contentEl.innerHTML
+                    }};
+                }});
+            }}
+
+            const regex = query ? new RegExp('(' + query.replace(/[.*+?^${{}}()|[\\]\\\\]/g, '\\\\$&') + ')', 'gi') : null;
+
+            messageCache.forEach(msg => {{
+                if (query === '' || msg.text.includes(query)) {{
+                    msg.element.classList.remove('collapsed');
+                    if (regex) {{
+                        msg.contentEl.innerHTML = msg.originalHTML.replace(regex, '<span class="highlight">$1</span>');
+                    }} else {{
+                        msg.contentEl.innerHTML = msg.originalHTML;
                     }}
                 }} else {{
-                    msg.classList.add('collapsed');
+                    msg.element.classList.add('collapsed');
                 }}
             }});
         }}
