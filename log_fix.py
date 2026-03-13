@@ -128,7 +128,7 @@ class Patterns:
     # JSON auto-fix patterns
     MISSING_COMMA = re.compile(r'(\d+)\n(\s*"sender_name")')
     TRUNCATED_MSG = re.compile(
-        r'\{\s*"sender_name":\s*"[^"]*",\s*"timestamp_ms":\s*\d+\s*"sender_name"',
+        r'(\{\s*"sender_name":\s*"[^"]*",\s*"timestamp_ms":\s*\d+)\s*"sender_name"',
         re.DOTALL
     )
     TRAILING_COMMA = re.compile(r',(\s*[}\]])')
@@ -907,11 +907,7 @@ def try_fix_json(content: str) -> tuple[str, list[str]]:
     # Fix 2: Truncated message objects - detect incomplete objects
     if Patterns.TRUNCATED_MSG.search(content):
         content = Patterns.TRUNCATED_MSG.sub(
-            lambda m: m.group(0).replace(
-                '"sender_name"',
-                ',\n      "content": "",\n      "is_geoblocked_for_viewer": false\n    },\n    {\n      "sender_name"',
-                1
-            ),
+            r'\1,\n      "content": "",\n      "is_geoblocked_for_viewer": false\n    },\n    {\n      "sender_name"',
             content
         )
         fixes.append("Fixed truncated message object")
